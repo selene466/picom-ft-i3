@@ -68,8 +68,14 @@ static void process_window_for_painting(session_t *ps, struct managed_win *w,
 	// don't limit process region to damage, we provide that info in
 	// reg_visible as a hint. Since window image data outside of the
 	// damage region won't be painted onto target
-	coord_t window_coord = {.x = w->g.x, .y = w->g.y};
-	coord_t dest_coord = {.x = w->g.x + w->widthb, .y = w->g.y + w->heightb};
+	int draw_x = w->g.x;
+	if (w->anim_align_right && 0 <= w->animation_progress && w->animation_progress < 1.0)
+		draw_x += (int)w->g.width - (int)w->pending_g.width;
+	int draw_y = w->g.y;
+	if (w->anim_align_bottom && 0 <= w->animation_progress && w->animation_progress < 1.0)
+		draw_y += (int)w->g.height - (int)w->pending_g.height;
+	coord_t window_coord = {.x = draw_x, .y = draw_y};
+	coord_t dest_coord = {.x = draw_x + w->widthb, .y = draw_y + w->heightb};
 
 	region_t reg_visible_local;
 	region_t reg_bound_local;
@@ -77,11 +83,11 @@ static void process_window_for_painting(session_t *ps, struct managed_win *w,
 		// The bounding shape, in window local coordinates
 		pixman_region32_init(&reg_bound_local);
 		pixman_region32_copy(&reg_bound_local, reg_bound);
-		pixman_region32_translate(&reg_bound_local, -w->g.x, -w->g.y);
+		pixman_region32_translate(&reg_bound_local, -draw_x, -draw_y);
 
 		pixman_region32_init(&reg_visible_local);
 		pixman_region32_intersect(&reg_visible_local, reg_visible, reg_paint);
-		pixman_region32_translate(&reg_visible_local, -w->g.x, -w->g.y);
+		pixman_region32_translate(&reg_visible_local, -draw_x, -draw_y);
 		// Data outside of the bounding shape won't be visible,
 		// but it is not necessary to limit the image operations
 		// to the bounding shape yet. So pass that as the visible

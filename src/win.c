@@ -484,6 +484,24 @@ static void win_update_properties(session_t *ps, struct managed_win *w) {
 	win_clear_all_properties_stale(w);
 }
 
+// 0 = switched to a lower workspace, 1 = higher, 3 = scratchpad show/hide, -1 = unknown.
+// Set on the root window by an external i3 helper (_PICOM_WS_DIR).
+static int ws_switch_dir(session_t *ps) {
+	xcb_atom_t atom = get_atom(ps->atoms, "_PICOM_WS_DIR", ps->c.c);
+	if (atom == XCB_NONE)
+		return -1;
+	xcb_get_property_reply_t *r = xcb_get_property_reply(
+	    ps->c.c, xcb_get_property(ps->c.c, 0, ps->c.screen_info->root, atom,
+	                              XCB_ATOM_CARDINAL, 0, 1), NULL);
+	int dir = -1;
+	if (r && xcb_get_property_value_length(r) >= 4) {
+		uint32_t v = *(uint32_t *)xcb_get_property_value(r);
+		dir = (v <= 1 || v == 3) ? (int)v : -1;
+	}
+	free(r);
+	return dir;
+}
+
 static void init_animation(session_t *ps, struct managed_win *w) {
 	CLEAR_MASK(w->animation_is_tag)
 	static int32_t randr_mon_center_x, randr_mon_center_y;
@@ -540,6 +558,21 @@ static void init_animation(session_t *ps, struct managed_win *w) {
 		anim_w = &w->animation_dest_w, anim_h = &w->animation_dest_h;
         }
 
+	int wsdir = ws_switch_dir(ps);
+	log_debug("init_animation %#010x ws dir %d mask %u g %d,%d %ux%u pending %d,%d %ux%u", w->base.id, wsdir, w->dwm_mask, w->g.x, w->g.y, w->g.width, w->g.height, w->pending_g.x, w->pending_g.y, w->pending_g.width, w->pending_g.height);
+	if (!(w->dwm_mask & (ANIM_PREV_TAG | ANIM_NEXT_TAG)) && wsdir == 3)
+		animation = OPEN_WINDOW_ANIMATION_SLIDE_DOWN;
+	if (!(w->dwm_mask & (ANIM_PREV_TAG | ANIM_NEXT_TAG)) && wsdir == 0) {
+		if (animation == OPEN_WINDOW_ANIMATION_SLIDE_LEFT)
+			animation = OPEN_WINDOW_ANIMATION_SLIDE_RIGHT;
+		else if (animation == OPEN_WINDOW_ANIMATION_SLIDE_RIGHT)
+			animation = OPEN_WINDOW_ANIMATION_SLIDE_LEFT;
+	}
+
+	w->anim_align_right = animation == OPEN_WINDOW_ANIMATION_SLIDE_RIGHT;
+	w->anim_align_bottom = wsdir == 3 && animation == OPEN_WINDOW_ANIMATION_SLIDE_DOWN &&
+	                       (w->dwm_mask & ANIM_UNMAP) &&
+	                       !(w->dwm_mask & (ANIM_PREV_TAG | ANIM_NEXT_TAG));
 	double angle;
 	switch (animation) {
 	case OPEN_WINDOW_ANIMATION_NONE:  // No animation
@@ -568,6 +601,13 @@ static void init_animation(session_t *ps, struct managed_win *w) {
 		break;
 	case OPEN_WINDOW_ANIMATION_SLIDE_DOWN:  // Slide down the image, without changing its location
 		*anim_x = w->pending_g.x + w->pending_g.width * 0.5;
+		if ((wsdir == 3 || w->window_type == WINTYPE_DOCK) && !(w->dwm_mask & ANIM_UNMAP)) {
+			// scratchpad and docks (bar): whole window travels down from above the screen
+			*anim_y = -w->pending_g.height * 0.5;
+			*anim_w = w->pending_g.width;
+			*anim_h = w->pending_g.height;
+			break;
+		}
 		*anim_y = w->pending_g.y;
 		*anim_w = w->pending_g.width;
 		*anim_h = 0;
@@ -696,6 +736,8 @@ void win_process_update_flags(session_t *ps, struct managed_win *w) {
 
         // Determine if a window should animate
 		if (win_should_animate(ps, w)) {
+			// stale from unmap_win_start; breaks open animation after re-map
+			w->dwm_mask &= ~ANIM_UNMAP;
 			if (w->pending_g.y < 0 && w->g.y > 0 && abs(w->pending_g.y - w->g.y) >= w->pending_g.height)
 				w->dwm_mask = ANIM_PREV_TAG;
 			else if (w->pending_g.y > 0 && w->g.y < 0 && abs(w->pending_g.y - w->g.y) >= w->pending_g.height)

@@ -168,6 +168,10 @@ struct managed_win {
 	/// NULL means reg_ignore has not been calculated for this window.
         /// 1 = tag prev  , 2 = tag next, 4 = unmap
 	uint32_t dwm_mask;
+	// draw content right-aligned while animating (slide-right)
+	bool anim_align_right;
+	// draw content bottom-aligned while animating (scratchpad slide-down)
+	bool anim_align_bottom;
 	rc_region_t *reg_ignore;
 	/// Whether the reg_ignore of all windows beneath this window are valid
 	bool reg_ignore_valid;
